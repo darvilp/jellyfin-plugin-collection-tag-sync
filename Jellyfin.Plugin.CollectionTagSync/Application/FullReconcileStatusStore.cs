@@ -7,14 +7,17 @@ namespace Jellyfin.Plugin.CollectionTagSync.Application;
 /// </summary>
 public sealed class FullReconcileStatusStore
 {
-    private readonly object _sync = new();
-    private FullReconcileRunResult _current = new(
+    private static readonly FullReconcileRunResult Idle = new(
         Guid.Empty,
         FullReconcileState.Idle,
         [],
         totalItemCount: 0,
         succeededItemCount: 0,
         failedItemCount: 0);
+
+    private readonly object _sync = new();
+    private readonly IPluginConfigurationPersistence? _persistence;
+    private FullReconcileRunResult _current = Idle;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FullReconcileStatusStore"/> class without persisted state.
@@ -30,6 +33,7 @@ public sealed class FullReconcileStatusStore
     public FullReconcileStatusStore(IPluginConfigurationPersistence persistence)
     {
         ArgumentNullException.ThrowIfNull(persistence);
+        _persistence = persistence;
         var paused = persistence.Current.PausedFullReconcile;
         if (paused is null)
         {
@@ -54,6 +58,17 @@ public sealed class FullReconcileStatusStore
         {
             lock (_sync)
             {
+                // A configuration save retires the paused plan without starting a new Full Reconcile.
+                if (_current.State == FullReconcileState.AwaitingApproval && _persistence is not null)
+                {
+                    var configuration = _persistence.Current;
+                    var paused = configuration.PausedFullReconcile;
+                    if (paused is null || paused.RunId != _current.Id || paused.ConfigurationRevision != configuration.Revision)
+                    {
+                        return Idle;
+                    }
+                }
+
                 return _current;
             }
         }

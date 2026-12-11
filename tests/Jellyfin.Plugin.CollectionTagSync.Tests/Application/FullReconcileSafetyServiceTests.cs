@@ -205,6 +205,20 @@ public sealed class FullReconcileSafetyServiceTests
         Assert.Equal(0, status.SucceededItemCount);
     }
 
+    [Fact]
+    public void SavingNewConfigurationRetiresThePreviousApprovalRequest()
+    {
+        var runId = Guid.NewGuid();
+        var persistence = new RecordingPersistence(PausedConfiguration(runId));
+        var store = new FullReconcileStatusStore(persistence);
+        Assert.Equal(FullReconcileState.AwaitingApproval, store.Current.State);
+
+        persistence.Save(new PluginConfiguration { Revision = 8 });
+
+        Assert.Equal(FullReconcileState.Idle, store.Current.State);
+        Assert.Equal(Guid.Empty, store.Current.Id);
+    }
+
     private static PluginConfiguration PausedConfiguration(Guid runId)
     {
         return new PluginConfiguration
