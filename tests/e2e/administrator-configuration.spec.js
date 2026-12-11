@@ -106,6 +106,9 @@ test('saved mappings round-trip through the real Jellyfin administrator page', a
     await openPluginConfiguration(page);
 
     const mapping = page.locator('[data-mapping-group]').first();
+    await expect(page.locator('[data-action="confirm-configuration"]')).toBeHidden();
+    await expect(page.locator('[data-action="confirm-run-once"]')).toBeHidden();
+    await expect(page.locator('[data-action="confirm-full-reconcile"]')).toBeHidden();
     await expect(mapping.locator('[data-role="mapping-summary-flow"]'))
         .toHaveText('Tag “Browser Source” → Tag “Browser Target”');
     await expect(mapping.locator('[data-role="mapping-summary-policy"]')).toHaveText('Authoritative');
@@ -210,11 +213,37 @@ test('saved run-once groups are compact, persistent, and execute independently',
     });
     expect(savedGroups.some(group => 'ExcludedItemIds' in group)).toBeFalsy();
 
-    const deleted = await request.delete(`/CollectionTagSync/RunOnce/Groups/${first.Id}`, {
-        headers: { Authorization: `MediaBrowser Token="${accessToken}"` }
-    });
-    expect(deleted.ok()).toBeTruthy();
+    await groups.nth(0).locator('summary').click();
+    await groups.nth(0).getByRole('button', { name: 'Delete group' }).click();
+    await expect(page.locator('#collectionTagSyncRunOnceStatus')).toContainText(/group deleted/i);
+    await expect(groups).toHaveCount(1);
     await page.reload();
     await expect(page.locator('[data-run-once-group]')).toHaveCount(1);
     await expect(page.locator(`[data-run-once-group][data-group-id="${second.Id}"]`)).toBeVisible();
+});
+
+test('removing a saved source requires saving before previewing the updated group', async ({ page, request }) => {
+    const accessToken = await authenticate(request);
+    const saved = await saveRunOnceGroup(request, accessToken, {
+        Target: { Kind: 'Tag', TagValue: 'Target' },
+        Sources: [{ Kind: 'Tag', TagValue: 'Keep' }, { Kind: 'Tag', TagValue: 'Drop' }],
+        Policy: 'Additive'
+    });
+    await signIn(page);
+    await openPluginConfiguration(page);
+    const group = page.locator(`[data-run-once-group][data-group-id="${saved.Id}"]`);
+    await group.locator('summary').click();
+    const preview = group.getByRole('button', { name: 'Preview group' });
+    await preview.click();
+    const confirm = page.getByRole('button', { name: 'Run previewed group' });
+    await expect(confirm).toBeVisible();
+    await group.getByRole('button', { name: 'Remove source' }).last().click();
+    await expect(confirm).toBeHidden();
+    await expect(group.locator('[data-role="run-once-summary-state"]')).toHaveText('Unsaved');
+    await expect(group.locator('[data-role="run-once-summary-flow"]')).toHaveText('Tag “Keep” → Tag “Target”');
+    await expect(preview).toBeDisabled();
+    await group.getByRole('button', { name: 'Save group' }).click();
+    await expect(preview).toBeEnabled();
+    await preview.click();
+    await expect(confirm).toBeVisible();
 });

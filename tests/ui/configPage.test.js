@@ -582,6 +582,27 @@ test('saving one run-once group preserves a sibling unsaved draft as unsaved', a
     assert.match(rendered, /data-group-id="33333333-3333-3333-3333-333333333333"[\s\S]*?data-role="run-once-summary-state">Unsaved<[\s\S]*?value="Unsaved sibling draft"[\s\S]*?data-action="preview-run-once" disabled/);
 });
 
+test('a pending new group save cannot duplicate the group or discard subsequent edits', async () => {
+    let finishSave;
+    const response = new Promise(resolve => { finishSave = resolve; });
+    const { calls, view } = createHarness(() => response);
+    const draft = editableRunOnceGroup({ id: '' });
+    view.runOnceGroups = [draft.group];
+
+    const save = view.dispatch('click', button('save-run-once-group', draft.group));
+    const repeat = view.dispatch('click', button('save-run-once-group', draft.group));
+    draft.source.tag.value = 'Later edit';
+    await view.dispatch('input', draft.source.tag);
+    finishSave({ Group: { ...calls[0].body, Id: directItemId } });
+    await Promise.all([save, repeat]);
+
+    assert.equal(calls.length, 1);
+    assert.match(view.querySelector('#collectionTagSyncRunOnceStatus').textContent, /unsaved/i);
+    await view.dispatch('click', button('save-run-once-group', draft.group));
+    assert.equal(calls[1].body.Id, directItemId);
+    assert.equal(calls[1].body.Sources[0].TagValue, 'Later edit');
+});
+
 test('deleting one run-once group preserves a sibling unsaved draft as unsaved', async () => {
     const first = editableRunOnceGroup({ id: '33333333-3333-3333-3333-333333333333' });
     const second = editableRunOnceGroup({ id: '44444444-4444-4444-4444-444444444444' });
@@ -965,7 +986,7 @@ test('global reconciliation and advanced safety settings precede continuous mapp
     assert.match(safety.slice(advancedStart, advancedEnd), /Advanced safety thresholds/);
     assert.match(safety.slice(advancedStart, advancedEnd), /id="collectionTagSyncMaximumItems"/);
     assert.match(safety.slice(advancedStart, advancedEnd), /id="collectionTagSyncMaximumPercentage"/);
-    assert.match(safety.slice(advancedStart, advancedEnd), /id="collectionTagSyncMinimumPopulation"/);
+    assert.match(safety.slice(advancedStart, advancedEnd), /id="collectionTagSyncMinimumPopulation"[^>]*min="10"/);
     assert.ok(safety.indexOf('id="collectionTagSyncCircuitBreakerWarning"') > advancedEnd);
     assert.doesNotMatch(safety.slice(advancedStart, advancedEnd), /\sopen(?:\s|>)/);
     assert.doesNotMatch(html.slice(mappingsStart), /<h3>Reconciliation and safety<\/h3>/);
@@ -1248,6 +1269,62 @@ test('late save error does not overwrite the newer unsaved-editor status', async
     assert.equal(view.querySelector('[data-action="save-configuration"]').disabled, false);
 });
 
+test('an accepted configuration retires previews tied to the previous revision', async () => {
+    const { view } = createHarness(async path => {
+        if (path.endsWith('/RunOnce/Preview')) {
+            return runOncePreview();
+        }
+        if (path.endsWith('/FullReconcile/Status')) {
+            return { Id: directItemId, State: 'AwaitingApproval' };
+        }
+        if (path.endsWith('/Preview')) {
+            return { Authorization: 'approval', Preview: { Removals: [] } };
+        }
+        return { Outcome: 'Accepted', ActiveRevision: 2 };
+    });
+    await view.dispatch('click', button('refresh-status'));
+    await view.dispatch('click', runOnceButton(view, 'preview-run-once'));
+    const confirmRunOnce = view.querySelector('[data-action="confirm-run-once"]');
+    const confirmFull = view.querySelector('[data-action="confirm-full-reconcile"]');
+    assert.equal(confirmRunOnce.hidden, false);
+    assert.equal(confirmFull.hidden, false);
+    await view.dispatch('click', button('save-configuration'));
+    assert.equal(confirmRunOnce.hidden, true);
+    assert.equal(confirmFull.hidden, true);
+});
+
+test('a late run-once preview cannot re-enable execution after an edit', async () => {
+    let finishPreview;
+    const response = new Promise(resolve => { finishPreview = resolve; });
+    const { calls, view } = createHarness(() => response);
+    const preview = view.dispatch('click', runOnceButton(view, 'preview-run-once'));
+    await view.dispatch('input', view.sourceEditor.tag);
+    finishPreview(runOncePreview());
+    await preview;
+
+    assert.equal(view.querySelector('[data-action="confirm-run-once"]').hidden, true);
+    assert.equal(view.querySelector('#collectionTagSyncRunOncePreview').hidden, true);
+    await view.dispatch('click', button('confirm-run-once'));
+    assert.equal(calls.length, 1);
+});
+
+test('only the most recently requested group preview can be confirmed', async () => {
+    let finishFirst;
+    const response = new Promise(resolve => { finishFirst = resolve; });
+    const { calls, view } = createHarness((path, method, body) =>
+        body.GroupId === directItemId ? response : runOncePreview());
+    const first = editableRunOnceGroup({ id: directItemId });
+    const second = editableRunOnceGroup({ id: cascadeItemId });
+    view.runOnceGroups = [first.group, second.group];
+    const preview = view.dispatch('click', button('preview-run-once', first.group));
+    await view.dispatch('click', button('preview-run-once', second.group));
+    finishFirst(runOncePreview());
+    await preview;
+    await view.dispatch('click', button('confirm-run-once'));
+
+    assert.equal(calls.at(-1).body.Operation.GroupId, cascadeItemId);
+});
+
 test('two exclusion checkbox input/change sequences retain both IDs in the next request', async () => {
     const { calls, view } = createHarness(async path => {
         if (path === 'CollectionTagSync/RunOnce/Preview') {
@@ -1433,6 +1510,30 @@ test('paused Full Reconcile renders every server-provided item removal before co
     assert.match(rendered, new RegExp(cascadeItemId));
     assert.match(rendered, /Remove\s+Collection &quot;Animation&quot;/);
     assert.equal(view.querySelector('[data-action="confirm-full-reconcile"]').hidden, false);
+});
+
+test('a newly paused Full Reconcile replaces the previous preview and authorization', async () => {
+    let runId = directItemId;
+    const { calls, view } = createHarness(async path => {
+        if (path.endsWith('/FullReconcile/Status')) {
+            return { Id: runId, State: 'AwaitingApproval' };
+        }
+        if (path.endsWith('/Preview')) {
+            return { Authorization: runId, Preview: { Removals: [{ ItemId: runId }] } };
+        }
+        return {};
+    });
+    await view.dispatch('click', button('refresh-status'));
+    runId = cascadeItemId;
+    await view.dispatch('click', button('refresh-status'));
+    const preview = view.querySelector('#collectionTagSyncFullReconcilePreview');
+    assert.match(preview.innerHTML, new RegExp(cascadeItemId));
+    assert.doesNotMatch(preview.innerHTML, new RegExp(directItemId));
+    await view.dispatch('click', button('confirm-full-reconcile'));
+    const confirm = calls.find(call => call.path.endsWith('/Confirm'));
+    assert.equal(confirm.path, `CollectionTagSync/FullReconcile/${cascadeItemId}/Confirm`);
+    assert.equal(confirm.body.Authorization, cascadeItemId);
+    assert.equal(preview.hidden, true);
 });
 
 test('all UI actions are native keyboard-operable controls with announced status', async () => {

@@ -45,7 +45,7 @@
                 </div>
                 <div class="inputContainer">
                     <label class="inputLabel inputLabelUnfocused" for="collectionTagSyncMinimumPopulation">Minimum assignment population for percentage checks</label>
-                    <input is="emby-input" id="collectionTagSyncMinimumPopulation" type="number" min="0" step="1" />
+                    <input is="emby-input" id="collectionTagSyncMinimumPopulation" type="number" min="10" step="1" />
                 </div>
             </details>
             <div id="collectionTagSyncCircuitBreakerWarning" class="checkboxContainer checkboxContainer-withDescription" hidden>
@@ -161,6 +161,8 @@
     </div>
 
     <style>
+        /* Jellyfin button styles otherwise override the browser's hidden rule. */
+        #collectionTagSyncPage [hidden] { display: none !important; }
         .collectionTagSyncContent { max-width: 76rem; }
         .collectionTagSyncContent .verticalSection { margin-bottom: 3rem; }
         .collectionTagSyncGroup, .collectionTagSyncNode, .collectionTagSyncPreview,

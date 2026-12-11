@@ -219,7 +219,8 @@ async function requestJson(apiClient, method, path, body = undefined) {
     const options = {
         type: method,
         url: apiClient.getUrl(path),
-        dataType: 'json'
+        // Group deletion returns 204 with no JSON body.
+        dataType: method === 'DELETE' ? 'text' : 'json'
     };
     if (body !== undefined) {
         options.contentType = 'application/json';
@@ -265,9 +266,11 @@ export default function (view) {
         configurationMutationPending: false,
         configurationEditedDuringMutation: false,
         runOnceGroups: [],
+        runOnceMutationPending: false,
         runOnceExcludedIds: new Set(),
         runOnceExclusionGroupId: null,
         latestFullReconcileId: null,
+        fullReconcileRefresh: 0,
         queuedFullReconcileBaselineId: null,
         nextDynamicEditorId: 0,
         timers: new Set(),
@@ -657,6 +660,10 @@ export default function (view) {
     }
 
     function addRunOnceGroup() {
+        if (state.runOnceMutationPending) {
+            return;
+        }
+
         const groups = queryAll('[data-run-once-group]').map(readRunOnceEditorGroup);
         groups.push({
             Id: emptyGuid,
@@ -739,32 +746,39 @@ export default function (view) {
         return editorChanged;
     }
 
-    function pollConfigurationReconciliation(result) {
+    function configurationSaved(result, editorChanged) {
+        if (runOnceGuard.value() || state.runOnceExclusionGroupId) {
+            invalidateRunOncePreview();
+            setStatus('#collectionTagSyncRunOnceStatus',
+                'Configuration changed. Preview the group again before running.', 'Warning');
+        }
+        if (fullReconcileGuard.value()) {
+            state.fullReconcileRefresh++;
+            invalidateFullReconcilePreview();
+            setStatus('#collectionTagSyncFullReconcileStatus',
+                'Configuration changed. The previous approval request has expired.');
+        }
+
         const reconciliationId = property(result, 'ReconciliationId', null);
         if (reconciliationId) {
             pollBackground('Configuration', reconciliationId, '#collectionTagSyncConfigurationReconciliation');
         }
 
-        return reconciliationId;
-    }
+        if (editorChanged) {
+            setStatus(
+                '#collectionTagSyncConfigurationStatus',
+                'The earlier configuration was saved, but current edits remain unsaved. Save configuration again when ready.',
+                'Warning');
+            return;
+        }
 
-    function configurationSaved(result) {
         configurationChanged();
-        const reconciliationId = pollConfigurationReconciliation(result);
         setStatus(
             '#collectionTagSyncConfigurationStatus',
             reconciliationId
                 ? 'Configuration saved. Metadata changes were queued and will settle in the background.'
                 : 'Configuration saved. No metadata changes were queued.',
             'Success');
-    }
-
-    function earlierConfigurationSaved(result) {
-        pollConfigurationReconciliation(result);
-        setStatus(
-            '#collectionTagSyncConfigurationStatus',
-            'The earlier configuration was saved, but current edits remain unsaved. Save configuration again when ready.',
-            'Warning');
     }
 
     function updateMappingSummary(changedElement) {
@@ -799,19 +813,36 @@ export default function (view) {
         state.runOnceExclusionGroupId = null;
     }
 
-    function runOnceChanged(changedElement = null, clearExclusions = true) {
-        if (clearExclusions) {
+    function invalidateRunOncePreview(keepCheckboxes = false) {
+        runOnceGuard.changed();
+        query('[data-action="confirm-run-once"]').hidden = true;
+        if (!keepCheckboxes) {
+            query('#collectionTagSyncRunOncePreview').hidden = true;
             clearRunOnceExclusions();
         }
+    }
 
+    function setRunOnceMutationPending(pending) {
+        state.runOnceMutationPending = pending;
+        query('[data-action="add-run-once-group"]').disabled = pending;
+        for (const group of queryAll('[data-run-once-group]')) {
+            group.querySelector('[data-action="save-run-once-group"]').disabled = pending;
+            group.querySelector('[data-action="delete-run-once-group"]').disabled = pending;
+            group.querySelector('[data-action="preview-run-once"]').disabled =
+                pending || !group.dataset.groupId || group.dataset.editorDirty === 'true';
+        }
+    }
+
+    function runOnceChanged(changedElement = null, keepCheckboxes = false) {
         const group = changedElement?.closest?.('[data-run-once-group]');
         if (group) {
             group.dataset.editorDirty = 'true';
+            group.dataset.editRevision = String(Number(group.dataset.editRevision ?? 0) + 1);
+            group.querySelector('[data-action="preview-run-once"]').disabled = true;
             updateRunOnceSummary(group);
         }
 
-        runOnceGuard.changed();
-        query('[data-action="confirm-run-once"]').hidden = true;
+        invalidateRunOncePreview(keepCheckboxes);
         setStatus(
             '#collectionTagSyncRunOnceStatus',
             group
@@ -932,11 +963,7 @@ export default function (view) {
                 Revision: property(result, 'ActiveRevision', candidate.Revision),
                 PausedFullReconcile: null
             };
-            if (editorChanged) {
-                earlierConfigurationSaved(result);
-            } else {
-                configurationSaved(result);
-            }
+            configurationSaved(result, editorChanged);
         } catch (error) {
             const editorChanged = finishConfigurationMutation(submittedEditRevision);
             if (editorChanged) {
@@ -1037,11 +1064,7 @@ export default function (view) {
                 Revision: property(result, 'ActiveRevision', remembered.Candidate.Revision),
                 PausedFullReconcile: null
             };
-            if (editorChanged) {
-                earlierConfigurationSaved(result);
-            } else {
-                configurationSaved(result);
-            }
+            configurationSaved(result, editorChanged);
         } catch (error) {
             const editorChanged = finishConfigurationMutation(submittedEditRevision);
             if (editorChanged) {
@@ -1061,7 +1084,14 @@ export default function (view) {
     }
 
     async function saveRunOnceGroup(group) {
+        if (state.runOnceMutationPending) {
+            return;
+        }
+
         const candidate = readRunOnceGroup(group);
+        const revision = group.dataset.editRevision;
+        invalidateRunOncePreview();
+        setRunOnceMutationPending(true);
         setStatus('#collectionTagSyncRunOnceStatus', 'Validating and saving the group…');
         try {
             const result = await requestJson(
@@ -1074,13 +1104,18 @@ export default function (view) {
                 throw new Error('The server did not return the saved group.');
             }
 
-            const groups = queryAll('[data-run-once-group]').map(readRunOnceEditorGroup);
-            const index = queryAll('[data-run-once-group]').indexOf(group);
-            groups[index] = { ...saved, EditorIsDirty: false };
-            state.runOnceGroups = groups;
-            runOnceGuard.changed();
-            clearRunOnceExclusions();
-            query('[data-action="confirm-run-once"]').hidden = true;
+            if (group.dataset.editRevision !== revision) {
+                // Keep the draft, but use the assigned ID for the next update.
+                group.dataset.groupId = property(saved, 'Id');
+                setStatus('#collectionTagSyncRunOnceStatus',
+                    'The earlier group was saved. Your latest edits are unsaved.', 'Warning');
+                return;
+            }
+
+            const editors = queryAll('[data-run-once-group]');
+            const index = editors.indexOf(group);
+            state.runOnceGroups = editors.map(readRunOnceEditorGroup);
+            state.runOnceGroups[index] = { ...saved, EditorIsDirty: false };
             renderRunOnceGroups(index);
             setStatus('#collectionTagSyncRunOnceStatus', 'Run-once group saved.', 'Success');
         } catch (error) {
@@ -1088,11 +1123,19 @@ export default function (view) {
                 '#collectionTagSyncRunOnceStatus',
                 responsePayload(error),
                 'The server could not save this run-once group.');
+        } finally {
+            setRunOnceMutationPending(false);
         }
     }
 
     async function deleteRunOnceGroup(group) {
+        if (state.runOnceMutationPending) {
+            return;
+        }
+
         const groupId = group.dataset.groupId;
+        invalidateRunOncePreview();
+        setRunOnceMutationPending(true);
         try {
             if (groupId) {
                 await requestJson(
@@ -1104,9 +1147,6 @@ export default function (view) {
             state.runOnceGroups = queryAll('[data-run-once-group]')
                 .filter(candidate => candidate !== group)
                 .map(readRunOnceEditorGroup);
-            runOnceGuard.changed();
-            clearRunOnceExclusions();
-            query('[data-action="confirm-run-once"]').hidden = true;
             renderRunOnceGroups();
             setStatus('#collectionTagSyncRunOnceStatus', 'Run-once group deleted.', 'Success');
         } catch (error) {
@@ -1114,10 +1154,16 @@ export default function (view) {
                 '#collectionTagSyncRunOnceStatus',
                 responsePayload(error),
                 'The server could not delete this run-once group.');
+        } finally {
+            setRunOnceMutationPending(false);
         }
     }
 
     async function previewRunOnce(group) {
+        if (state.runOnceMutationPending) {
+            return;
+        }
+
         if (!group?.dataset.groupId || group.dataset.editorDirty === 'true') {
             setStatus('#collectionTagSyncRunOnceStatus', 'Save the group before previewing it.', 'Warning');
             return;
@@ -1129,11 +1175,17 @@ export default function (view) {
         }
 
         const operation = readRunOnceOperation(group);
-        runOnceGuard.changed();
+        // Only this request can complete the preview, until an edit or another request replaces it.
+        runOnceGuard.remember({ Operation: operation });
         query('[data-action="confirm-run-once"]').hidden = true;
+        query('#collectionTagSyncRunOncePreview').hidden = true;
         setStatus('#collectionTagSyncRunOnceStatus', 'Calculating the server preview…');
         try {
             const result = await requestJson(apiClient, 'POST', 'CollectionTagSync/RunOnce/Preview', operation);
+            if (runOnceGuard.value()?.Operation !== operation) {
+                return;
+            }
+
             const authorization = property(result, 'Authorization', null);
             runOnceGuard.remember({ Authorization: property(authorization, 'Authorization', ''), Operation: operation });
             state.runOnceExclusionGroupId = groupId;
@@ -1144,9 +1196,11 @@ export default function (view) {
             query('[data-action="confirm-run-once"]').hidden = false;
             setStatus('#collectionTagSyncRunOnceStatus', 'Preview ready. Review it before running.', 'Success');
         } catch (error) {
-            runOnceGuard.changed();
-            clearRunOnceExclusions();
-            query('[data-action="confirm-run-once"]').hidden = true;
+            if (runOnceGuard.value()?.Operation !== operation) {
+                return;
+            }
+
+            invalidateRunOncePreview();
             renderServerMessages(
                 '#collectionTagSyncRunOnceStatus',
                 responsePayload(error),
@@ -1155,6 +1209,10 @@ export default function (view) {
     }
 
     async function confirmRunOnce() {
+        if (state.runOnceMutationPending) {
+            return;
+        }
+
         const remembered = runOnceGuard.value();
         const authorization = runOnceGuard.authorization();
         if (!remembered || !authorization) {
@@ -1162,22 +1220,20 @@ export default function (view) {
             return;
         }
 
+        invalidateRunOncePreview();
+        setRunOnceMutationPending(true);
         setStatus('#collectionTagSyncRunOnceStatus', 'Recomputing and queuing with the server…');
         try {
             const result = await requestJson(apiClient, 'POST', 'CollectionTagSync/RunOnce/Confirm', {
                 Operation: remembered.Operation,
                 Authorization: authorization
             });
-            runOnceGuard.changed();
-            query('[data-action="confirm-run-once"]').hidden = true;
             setStatus('#collectionTagSyncRunOnceStatus', 'Run-once execution queued.', 'Success');
             const reconciliationId = property(result, 'ReconciliationId', null);
             if (reconciliationId) {
                 pollBackground('RunOnce', reconciliationId, '#collectionTagSyncRunOnceReconciliation');
             }
         } catch (error) {
-            runOnceGuard.changed();
-            query('[data-action="confirm-run-once"]').hidden = true;
             const payload = responsePayload(error);
             const messages = serverValidationMessages(payload);
             setStatus(
@@ -1187,7 +1243,7 @@ export default function (view) {
                     : 'The preview expired or the operation, exclusions, active revision, or removal set changed. Preview again.',
                 'Warning');
         } finally {
-            clearRunOnceExclusions();
+            setRunOnceMutationPending(false);
         }
     }
 
@@ -1207,7 +1263,15 @@ export default function (view) {
         }
     }
 
+    function invalidateFullReconcilePreview() {
+        fullReconcileGuard.changed();
+        query('[data-action="confirm-full-reconcile"]').hidden = true;
+        query('#collectionTagSyncFullReconcilePreview').hidden = true;
+    }
+
     async function queueFullReconcile() {
+        state.fullReconcileRefresh++;
+        invalidateFullReconcilePreview();
         setStatus('#collectionTagSyncFullReconcileStatus', 'Queueing Full Reconcile…');
         try {
             state.queuedFullReconcileBaselineId = state.latestFullReconcileId;
@@ -1215,6 +1279,7 @@ export default function (view) {
             setStatus('#collectionTagSyncFullReconcileStatus', 'Full Reconcile queued.', 'Success');
             schedule(refreshFullReconcileStatus, 250);
         } catch {
+            state.queuedFullReconcileBaselineId = null;
             setStatus('#collectionTagSyncFullReconcileStatus', 'The server could not queue Full Reconcile.', 'Error');
         }
     }
@@ -1254,8 +1319,13 @@ export default function (view) {
     }
 
     async function refreshFullReconcileStatus() {
+        const refresh = ++state.fullReconcileRefresh;
         try {
             const status = await requestJson(apiClient, 'GET', 'CollectionTagSync/FullReconcile/Status');
+            if (refresh !== state.fullReconcileRefresh) {
+                return;
+            }
+
             setStatus('#collectionTagSyncFullReconcileStatus', formatFullReconcileStatus(status));
             const lifecycle = property(status, 'State', 0);
             const runId = property(status, 'Id', null);
@@ -1268,11 +1338,17 @@ export default function (view) {
 
             state.queuedFullReconcileBaselineId = null;
             if (stateEquals(lifecycle, 3, 'AwaitingApproval') && runId) {
-                if (!fullReconcileGuard.authorization()) {
+                if (fullReconcileGuard.value()?.RunId !== runId || !fullReconcileGuard.authorization()) {
+                    invalidateFullReconcilePreview();
+                    fullReconcileGuard.remember({ RunId: runId });
                     const authorization = await requestJson(
                         apiClient,
                         'POST',
                         `CollectionTagSync/FullReconcile/${encodeURIComponent(runId)}/Preview`);
+                    if (refresh !== state.fullReconcileRefresh) {
+                        return;
+                    }
+
                     fullReconcileGuard.remember({
                         Authorization: property(authorization, 'Authorization', ''),
                         RunId: runId
@@ -1284,13 +1360,16 @@ export default function (view) {
                 return;
             }
 
-            fullReconcileGuard.changed();
-            query('[data-action="confirm-full-reconcile"]').hidden = true;
-            query('#collectionTagSyncFullReconcilePreview').hidden = true;
+            invalidateFullReconcilePreview();
             if (stateEquals(lifecycle, 1, 'Planning') || stateEquals(lifecycle, 2, 'Applying')) {
                 schedule(refreshFullReconcileStatus, 1000);
             }
         } catch {
+            if (refresh !== state.fullReconcileRefresh) {
+                return;
+            }
+
+            invalidateFullReconcilePreview();
             setStatus('#collectionTagSyncFullReconcileStatus', 'Full Reconcile status is unavailable.', 'Warning');
         }
     }
@@ -1303,22 +1382,20 @@ export default function (view) {
             return;
         }
 
+        state.fullReconcileRefresh++;
+        invalidateFullReconcilePreview();
         try {
             const result = await requestJson(
                 apiClient,
                 'POST',
                 `CollectionTagSync/FullReconcile/${encodeURIComponent(remembered.RunId)}/Confirm`,
                 { Authorization: authorization });
-            fullReconcileGuard.changed();
-            query('[data-action="confirm-full-reconcile"]').hidden = true;
             setStatus(
                 '#collectionTagSyncFullReconcileStatus',
                 formatFullReconcileStatus(property(result, 'RunResult', {})),
                 'Success');
             await refreshOperationalStatus();
         } catch {
-            fullReconcileGuard.changed();
-            query('[data-action="confirm-full-reconcile"]').hidden = true;
             setStatus(
                 '#collectionTagSyncFullReconcileStatus',
                 'The approval expired or the active configuration or removal set changed. Refresh and review again.',
@@ -1575,10 +1652,10 @@ export default function (view) {
             }
             case 'remove-node': {
                 const group = button.closest('[data-mapping-group]');
-                const isRunOnce = Boolean(button.closest('#collectionTagSyncRunOnce'));
+                const runOnceGroup = button.closest('[data-run-once-group]');
                 button.closest('[data-node-editor]').remove();
-                if (isRunOnce) {
-                    runOnceChanged(button);
+                if (runOnceGroup) {
+                    runOnceChanged(runOnceGroup);
                 } else {
                     updateMappingSummary(group);
                     configurationChanged();
@@ -1658,7 +1735,7 @@ export default function (view) {
             } else {
                 state.runOnceExcludedIds.delete(itemId);
             }
-            runOnceChanged(null, false);
+            runOnceChanged(null, true);
             return;
         }
 
