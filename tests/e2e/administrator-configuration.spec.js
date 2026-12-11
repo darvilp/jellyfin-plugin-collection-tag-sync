@@ -244,6 +244,63 @@ test('removing a saved source requires saving before previewing the updated grou
     await expect(preview).toBeDisabled();
     await group.getByRole('button', { name: 'Save group' }).click();
     await expect(preview).toBeEnabled();
+    const persisted = await request.get('/CollectionTagSync/RunOnce/Groups', {
+        headers: { Authorization: `MediaBrowser Token="${accessToken}"` }
+    });
+    expect((await persisted.json())[0].Sources.map(source => source.TagValue)).toEqual(['Keep']);
     await preview.click();
     await expect(confirm).toBeVisible();
+});
+
+test('confirming a removal saves the mapping and retires a prior run-once preview', async ({ page, request }) => {
+    const token = await authenticate(request);
+    const headers = { Authorization: `MediaBrowser Token="${token}"` };
+    const movies = await request.get('/Items?Recursive=true&IncludeItemTypes=Movie', { headers });
+    const movie = (await movies.json()).Items[0];
+    const endpoint = `/Items/${movie.Id}`;
+    const readMovie = async () => (await request.get(endpoint, { headers })).json();
+    const original = await readMovie();
+    const target = 'Browser removal target';
+    const seeded = await request.post(endpoint, {
+        headers,
+        data: { ...original, Tags: [...(original.Tags ?? []), target] }
+    });
+    expect(seeded.ok()).toBeTruthy();
+    try {
+        await saveRunOnceGroup(request, token, {
+            Target: { Kind: 'Tag', TagValue: 'Browser run target' },
+            Sources: [{ Kind: 'Tag', TagValue: target }],
+            Policy: 'Additive'
+        });
+        await signIn(page);
+        await openPluginConfiguration(page);
+        await page.locator('[data-run-once-group] summary').click();
+        await page.getByRole('button', { name: 'Preview group' }).click();
+        const run = page.locator('[data-action="confirm-run-once"]');
+        await expect(run).toBeVisible();
+
+        await page.getByRole('button', { name: 'Add mapping group' }).click();
+        const mapping = page.locator('[data-mapping-group]');
+        await mapping.locator('[data-role="target"] [data-field="tag-value"]').fill(target);
+        await mapping.locator('[data-role="sources"] [data-field="tag-value"]').fill('Absent browser source');
+        await mapping.locator('[data-field="policy"]').selectOption('1');
+        const save = page.locator('[data-action="save-configuration"]');
+        const confirm = page.locator('[data-action="confirm-configuration"]');
+        await save.click();
+        await expect(confirm).toBeVisible();
+        await expect(save).toBeHidden();
+        await expect(page.locator('#collectionTagSyncConfigurationPreview')).toContainText(movie.Name);
+        expect((await readMovie()).Tags).toContain(target);
+
+        await confirm.click();
+        await expect(page.locator('#collectionTagSyncConfigurationStatus')).toContainText(/configuration saved/i);
+        await expect(confirm).toBeHidden();
+        await expect(run).toBeHidden();
+        await expect(save).toBeVisible();
+        await expect.poll(async () => (await readMovie()).Tags ?? []).not.toContain(target);
+    } finally {
+        await saveConfiguration(request, token, { SchemaVersion: 1, MappingGroups: [] });
+        const restored = await request.post(endpoint, { headers, data: original });
+        expect(restored.ok()).toBeTruthy();
+    }
 });
