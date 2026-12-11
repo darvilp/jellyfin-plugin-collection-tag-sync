@@ -68,16 +68,16 @@ public sealed class ConfigurationActivationService : IDisposable
         await _activationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var current = _persistence.Current;
-            var validation = ValidateCandidate(current, candidate);
-            if (validation.Configuration is null)
-            {
-                return Invalid(current.Revision, validation.Errors);
-            }
-
             await _executionGate.EnterAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                var current = _persistence.Current;
+                var validation = ValidateCandidate(current, candidate);
+                if (validation.Configuration is null)
+                {
+                    return Invalid(current.Revision, validation.Errors);
+                }
+
                 var plan = await CalculatePlanAsync(
                     validation.Configuration,
                     validation.CollectionReferences,
@@ -132,20 +132,20 @@ public sealed class ConfigurationActivationService : IDisposable
         await _activationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var current = _persistence.Current;
-            var validation = ValidateCandidate(current, candidate);
-            if (validation.Configuration is null)
-            {
-                return new ConfigurationPreviewResult(
-                    ConfigurationPreviewOutcome.Invalid,
-                    current.Revision,
-                    null,
-                    validation.Errors);
-            }
-
             await _executionGate.EnterAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                var current = _persistence.Current;
+                var validation = ValidateCandidate(current, candidate);
+                if (validation.Configuration is null)
+                {
+                    return new ConfigurationPreviewResult(
+                        ConfigurationPreviewOutcome.Invalid,
+                        current.Revision,
+                        null,
+                        validation.Errors);
+                }
+
                 var plan = await CalculatePlanAsync(
                     validation.Configuration,
                     validation.CollectionReferences,
@@ -205,16 +205,16 @@ public sealed class ConfigurationActivationService : IDisposable
         await _activationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var current = _persistence.Current;
-            var validation = ValidateCandidate(current, candidate);
-            if (validation.Configuration is null)
-            {
-                return Invalid(current.Revision, validation.Errors);
-            }
-
             await _executionGate.EnterAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                var current = _persistence.Current;
+                var validation = ValidateCandidate(current, candidate);
+                if (validation.Configuration is null)
+                {
+                    return Invalid(current.Revision, validation.Errors);
+                }
+
                 var plan = await CalculatePlanAsync(
                     validation.Configuration,
                     validation.CollectionReferences,

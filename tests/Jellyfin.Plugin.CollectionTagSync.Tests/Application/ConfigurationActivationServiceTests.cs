@@ -929,6 +929,44 @@ public sealed class ConfigurationActivationServiceTests
         Assert.Equal(groupId, Assert.Single(persistence.Current.RunOnceGroups).Id);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ContinuousSavePreservesRunOnceChangesCommittedWhileWaitingForGate(bool confirm)
+    {
+        var persistence = new RecordingConfigurationPersistence(new PluginConfiguration { Revision = 3 });
+        var gate = new ReconciliationExecutionGate();
+        using var service = CreateService(
+            persistence,
+            new FixedCatalog([], []),
+            new FixedStateReader(),
+            new BackgroundReconciliationStatusStore(),
+            gate);
+        var candidate = new PluginConfiguration { Revision = 3 };
+        var administrator = Guid.NewGuid();
+        var preview = await service.PreviewAsync(candidate, administrator, CancellationToken.None).ConfigureAwait(true);
+        var group = new RunOnceGroupConfiguration
+        {
+            Id = Guid.NewGuid(),
+            Target = Tag("Run target"),
+            Sources = [Tag("Run source")],
+        };
+
+        await gate.EnterAsync(CancellationToken.None).ConfigureAwait(true);
+        var saving = confirm
+            ? service.ConfirmAsync(candidate, administrator, preview.Authorization!.Authorization, CancellationToken.None)
+            : service.ActivateAsync(candidate, CancellationToken.None);
+        Assert.False(saving.IsCompleted);
+        // Saving a reusable group replaces the snapshot without advancing the continuous revision.
+        persistence.Save(new PluginConfiguration { Revision = 3, RunOnceGroups = [group] });
+        gate.Exit();
+
+        var result = await saving.ConfigureAwait(true);
+        Assert.Equal(ConfigurationActivationOutcome.Accepted, result.Outcome);
+        Assert.Equal(4, persistence.Current.Revision);
+        Assert.Equal(group.Id, Assert.Single(persistence.Current.RunOnceGroups).Id);
+    }
+
     private static PluginConfiguration AuthoritativeCandidate(string target, string source)
     {
         return new PluginConfiguration
