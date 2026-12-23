@@ -8,6 +8,14 @@
         "category": "General",
         "versions": [
             {
+                "version": "0.3.2.0",
+                "changelog": "Canceling Add new collection keeps the most recent selection and summary. Opening the dialog no longer marks a saved run-once group as edited or invalidates its preview.\n",
+                "targetAbi": "12.0.0.0",
+                "sourceUrl": "https://github.com/darvilp/jellyfin-plugin-collection-tag-sync/releases/download/v0.3.2.0/Jellyfin.Plugin.CollectionTagSync_0.3.2.0.zip",
+                "checksum": "f871c795ffe766b02556dec2acd8550f",
+                "timestamp": "2026-12-23T03:07:18Z"
+            },
+            {
                 "version": "0.3.1.0",
                 "changelog": "Preserves run-once edits during concurrent saves, handles group deletion correctly, and shows confirmation controls only for current previews. Clears expired Full Reconcile approval requests after configuration changes.\n",
                 "targetAbi": "12.0.0.0",
