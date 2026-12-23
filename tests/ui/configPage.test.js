@@ -770,6 +770,26 @@ test('adding and removing sources refreshes the compact OR summary', async () =>
     assert.equal(mapping.flow.textContent, 'Tag (not selected) → Tag “Kid-Approved”');
 });
 
+test('canceling collection creation preserves the latest mapping selection and summary', async () => {
+    const { view } = createHarness();
+    const mapping = editableMappingGroup({ collectionTarget: true });
+    view.mappingGroups = [mapping.group];
+    const picker = mapping.target.collection;
+    await view.dispatch('focusin', picker);
+    picker.value = '';
+    await view.dispatch('input', picker);
+    await view.dispatch('change', picker);
+    const summary = mapping.flow.textContent;
+
+    picker.value = '__add_new_collection__';
+    await view.dispatch('input', picker);
+    await view.dispatch('change', picker);
+    await view.dispatch('click', button('cancel-create-collection'));
+
+    assert.equal(picker.value, '');
+    assert.equal(mapping.flow.textContent, summary);
+});
+
 test('collection creation refreshes a compact target summary with the returned display name', async () => {
     const mapping = editableMappingGroup({ collectionTarget: true });
     const { view } = createHarness(async path => {

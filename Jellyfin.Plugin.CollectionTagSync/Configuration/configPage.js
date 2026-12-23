@@ -1722,10 +1722,15 @@ export default function (view) {
             updateNodeVisibility(target.closest('[data-node-editor]'));
         }
 
-        if (target.matches('[data-field="collection-id"]') && target.value === addNewCollectionValue) {
-            target.value = target.dataset.previousValue ?? '';
-            openCollectionCreation(target);
-            return;
+        if (target.matches('[data-field="collection-id"]')) {
+            if (target.value === addNewCollectionValue) {
+                target.value = target.dataset.previousValue ?? '';
+                openCollectionCreation(target);
+                return;
+            }
+
+            // Keyboard selection can change several times without another focus event.
+            target.dataset.previousValue = target.value;
         }
 
         if (target.matches('[data-run-once-exclusion]')) {
@@ -1763,7 +1768,9 @@ export default function (view) {
     });
 
     view.addEventListener('input', event => {
-        if (event.target.matches('[data-run-once-exclusion]')) {
+        // The change handler distinguishes a real selection from the Add new action.
+        if (event.target.matches('[data-run-once-exclusion]')
+            || event.target.matches('[data-field="collection-id"]')) {
             return;
         }
 

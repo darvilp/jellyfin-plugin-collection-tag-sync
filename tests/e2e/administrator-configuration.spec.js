@@ -304,3 +304,55 @@ test('confirming a removal saves the mapping and retires a prior run-once previe
         expect(restored.ok()).toBeTruthy();
     }
 });
+
+test('canceling Add new collection keeps the latest choice and the saved group previewable', async ({ page, request }) => {
+    const token = await authenticate(request);
+    const headers = { Authorization: `MediaBrowser Token="${token}"` };
+    const created = await request.post('/CollectionTagSync/Collections/Create', {
+        headers,
+        data: { Name: `Picker ${Date.now()}` }
+    });
+    expect(created.ok()).toBeTruthy();
+    const collection = (await created.json()).SelectedCollection;
+    try {
+        await saveRunOnceGroup(request, token, {
+            Target: { Kind: 'Tag', TagValue: 'Original target' },
+            Sources: [{ Kind: 'Tag', TagValue: 'Picker source' }],
+            Policy: 'Additive'
+        });
+
+        await signIn(page);
+        await openPluginConfiguration(page);
+        const group = page.locator('[data-run-once-group]');
+        await group.locator('summary').click();
+        const target = group.locator('[data-role="run-once-target"]');
+        await target.locator('[data-field="node-kind"]').selectOption('1');
+        const picker = target.locator('[data-field="collection-id"]');
+        await picker.focus();
+        await picker.selectOption(collection.Id);
+        await picker.selectOption({ label: 'Add new collection…' });
+        await page.locator('[data-action="cancel-create-collection"]').click();
+        await expect(picker).toHaveValue(collection.Id);
+        await expect(group.locator('[data-role="run-once-summary-flow"]')).toContainText(collection.DisplayName);
+
+        await group.getByRole('button', { name: 'Save group' }).click();
+        const preview = group.getByRole('button', { name: 'Preview group' });
+        await preview.click();
+        const confirm = page.getByRole('button', { name: 'Run previewed group' });
+        await expect(confirm).toBeVisible();
+        await picker.focus();
+        await picker.selectOption({ label: 'Add new collection…' });
+        await page.keyboard.press('Escape');
+        await expect(picker).toHaveValue(collection.Id);
+        await expect(preview).toBeEnabled();
+        await expect(confirm).toBeVisible();
+        await expect(group.locator('[data-role="run-once-summary-state"]')).toHaveText('Saved');
+
+        await picker.selectOption('');
+        await expect(confirm).toBeHidden();
+        await expect(preview).toBeDisabled();
+    } finally {
+        const deleted = await request.delete(`/Items/${collection.Id}`, { headers });
+        expect(deleted.ok()).toBeTruthy();
+    }
+});
