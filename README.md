@@ -4,10 +4,8 @@ Collection Tag Sync is a third-party Jellyfin server plugin for explicit,
 policy-driven synchronization between direct Movie and Series tags and
 collection memberships.
 
-> **Project status:** V1 alpha. The server engine and administrator UI include
-> continuous and Full Reconcile workflows, destructive preview/confirmation,
-> and previewed run-once execution. Treat the current package as prerelease
-> software and back up Jellyfin before installing it.
+[Download the latest stable release](https://github.com/darvilp/jellyfin-plugin-collection-tag-sync/releases/latest)
+or [install from the Jellyfin catalog](#installation).
 
 ## Implemented server capabilities
 
@@ -24,17 +22,18 @@ The plugin will not automatically convert every Jellyfin tag into a collection.
 
 ## Compatibility
 
-Version `0.3.1.0` is built for Jellyfin 12.0.0 and
-.NET 10. Disposable-server runtime smoke tests passed; server-upgrade validation is pending. See the
+Version `0.3.2.0` targets Jellyfin 12.0.0 and .NET 10. Testing used a
+disposable server. Upgrading Jellyfin itself from 10.11 to 12 remains
+unverified. See the
 [Jellyfin 12 migration and handoff](docs/compatibility/jellyfin-12.md).
 
 Jellyfin 10.11/.NET 9 source is preserved on
 [legacy/jellyfin-10.11](https://github.com/darvilp/jellyfin-plugin-collection-tag-sync/tree/legacy/jellyfin-10.11).
 Existing release ZIPs and catalog entries remain unchanged.
 
-## Alpha installation
+## Installation
 
-Version 0.3.1.0 targets Jellyfin 12.0.0 (`targetAbi` 12.0.0.0).
+Version 0.3.2.0 targets Jellyfin 12.0.0 (`targetAbi` 12.0.0.0).
 Jellyfin 10.11 users should keep version 0.2.0.0 from the same catalog. In the Jellyfin
 administrator dashboard:
 
@@ -46,14 +45,14 @@ administrator dashboard:
    ```
 
 3. Open **Catalog**, select **Collection Tag Sync**, and install version
-   `0.3.1.0` on Jellyfin 12.
+   `0.3.2.0` on Jellyfin 12.
 4. Restart Jellyfin when prompted.
 5. Open **Dashboard → Plugins → Collection Tag Sync** to configure mappings or
    run one-time operations.
 
-Back up Jellyfin's configuration and data before alpha installation or upgrade.
+Back up Jellyfin's configuration and data before installing or upgrading.
 Uninstalling the plugin does not undo tag or collection metadata it previously
-synchronized. See the [current alpha release notes](docs/releases/v0.3.1.0-alpha.md)
+synchronized. See the [release notes](docs/releases/v0.3.2.0.md)
 for compatibility and known limitations.
 
 ## Documentation

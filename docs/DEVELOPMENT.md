@@ -124,7 +124,7 @@ Release tooling can revalidate an existing four-component tag without mutation
 by manually dispatching the `Release` GitHub workflow with that tag. The manual
 job has read-only repository permission. Pushing a new four-component version
 tag runs the same validation, then creates a draft, uploads and verifies the
-immutable ZIP/SHA-256 pair, publishes the prerelease, and generates the
+immutable ZIP/SHA-256 pair, publishes a stable GitHub release, and updates the
 `manifest` branch.
 
 See [Jellyfin 12 compatibility](compatibility/jellyfin-12.md) for

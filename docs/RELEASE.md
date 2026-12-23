@@ -69,9 +69,10 @@ The generated `manifest.json` lives on the dedicated `manifest` branch rather th
 The implemented workflow is `.github/workflows/release.yml`. A four-component
 version-tag push runs the build with read-only repository permissions. Only
 after that job passes does a separate `contents: write` job create a draft,
-upload and verify assets, prepare the manifest commit, publish the prerelease,
-and expose the generated manifest. A manual dispatch revalidates an existing
-tag without running the publishing job.
+upload and verify assets, prepare the manifest commit, and publish a stable
+GitHub release before pushing the generated manifest. Write release notes in
+`docs/releases/v<version>.md`. A manual dispatch revalidates an existing tag
+without publishing and accepts historical `-alpha.md` notes.
 
 ---
 

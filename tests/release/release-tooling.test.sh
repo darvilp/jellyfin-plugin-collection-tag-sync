@@ -58,7 +58,7 @@ test "${compose_image}" = "${fixture_image}"
 
 version="$("${read_build_metadata}" version)"
 upgrade_from="$("${read_build_metadata}" upgradeFrom 2>/dev/null || true)"
-release_notes="${project_root}/docs/releases/v${version}-alpha.md"
+release_notes="${project_root}/docs/releases/v${version}.md"
 tag="v${version}"
 target_abi="$("${read_build_metadata}" targetAbi)"
 asset_name="Jellyfin.Plugin.CollectionTagSync_${version}.zip"
@@ -91,6 +91,14 @@ grep --fixed-strings 'export JFTS_UID JFTS_GID' "${workflow_path}" >/dev/null
 test "$(grep --count --fixed-strings 'export JFTS_UID JFTS_GID' "${workflow_path}")" -eq 2
 grep --fixed-strings 'gh release create' "${workflow_path}" >/dev/null
 grep --fixed-strings -- '--draft' "${workflow_path}" >/dev/null
+grep --fixed-strings -- '--title "Collection Tag Sync ${version}"' "${workflow_path}" >/dev/null
+grep --fixed-strings -- '--prerelease=false' "${workflow_path}" >/dev/null
+grep --fixed-strings '.isPrerelease == false' "${workflow_path}" >/dev/null
+if grep --extended-regexp -- '--prerelease([[:space:]]|=true|$)' "${workflow_path}"; then
+    printf 'Version tags must publish stable releases.\n' >&2
+    exit 1
+fi
+grep --fixed-strings --line-regexp "# Collection Tag Sync ${version}" "${release_notes}" >/dev/null
 if grep --extended-regexp --line-number 'uses: [^ ]+@(main|master|v[0-9]+)' "${workflow_path}"; then
     printf 'Release workflow actions must be pinned to immutable commit SHAs.\n' >&2
     exit 1
@@ -111,7 +119,8 @@ done
 test -x "${project_root}/scripts/test-manifest-upgrade.sh"
 if [[ -n "${upgrade_from}" ]]; then
     test "${upgrade_from}" != "${version}"
-    test -f "${project_root}/docs/releases/v${upgrade_from}-alpha.md"
+    test -f "${project_root}/docs/releases/v${upgrade_from}.md" \
+        || test -f "${project_root}/docs/releases/v${upgrade_from}-alpha.md"
 fi
 shellcheck "${project_root}/scripts/test-manifest-upgrade.sh"
 if grep --extended-regexp --line-number '0\.1\.0\.0|10\.11\.11\.0' \

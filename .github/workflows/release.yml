@@ -96,7 +96,11 @@ jobs:
 
       - name: Prepare release notes
         run: |
-          notes_file="docs/releases/${RELEASE_TAG}-alpha.md"
+          notes_file="docs/releases/${RELEASE_TAG}.md"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && ! -f "${notes_file}" ]]; then
+            # Older tags carry the original alpha notes in their own checkout.
+            notes_file="docs/releases/${RELEASE_TAG}-alpha.md"
+          fi
           test -f "${notes_file}"
           grep --fixed-strings '## Compatibility' "${notes_file}"
           grep --fixed-strings '## Included behavior' "${notes_file}"
@@ -250,7 +254,7 @@ jobs:
           grep --fixed-strings '## Known limitations' release-bundle/release-notes.md
           grep --fixed-strings '12.0.0' release-bundle/release-notes.md
 
-      - name: Create or verify draft prerelease
+      - name: Create or verify release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -260,8 +264,8 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --json body,isDraft,isPrerelease \
             >"${RUNNER_TEMP}/existing-release.json" 2>/dev/null; then
-            jq --exit-status '.isPrerelease == true' "${RUNNER_TEMP}/existing-release.json" >/dev/null
-            jq --raw-output .body "${RUNNER_TEMP}/existing-release.json" \
+            jq --exit-status '.isPrerelease == false' "${RUNNER_TEMP}/existing-release.json" >/dev/null
+            jq --join-output .body "${RUNNER_TEMP}/existing-release.json" \
               >"${RUNNER_TEMP}/existing-release-notes.md"
             diff --strip-trailing-cr \
               release-bundle/release-notes.md \
@@ -272,8 +276,7 @@ jobs:
               --repo "${GITHUB_REPOSITORY}" \
               --verify-tag \
               --draft \
-              --prerelease \
-              --title "Collection Tag Sync ${version} alpha" \
+              --title "Collection Tag Sync ${version}" \
               --notes-file release-bundle/release-notes.md
             published=false
           fi
@@ -372,7 +375,7 @@ jobs:
             printf 'changed=true\n' >>"${GITHUB_OUTPUT}"
           fi
 
-      - name: Publish validated prerelease
+      - name: Publish validated release
         if: steps.release.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -380,7 +383,7 @@ jobs:
           gh release edit "${RELEASE_TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --draft=false \
-            --prerelease
+            --prerelease=false
 
       - name: Verify published package bytes
         env:
